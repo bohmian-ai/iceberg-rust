@@ -823,9 +823,13 @@ mod tests {
 
 #[cfg(test)]
 mod test_row_lineage {
+    use std::collections::HashMap;
+
+    use futures::TryStreamExt;
+
     use crate::memory::tests::new_memory_catalog;
     use crate::spec::{
-        DataContentType, DataFile, DataFileBuilder, DataFileFormat, Literal, Struct,
+        DataContentType, DataFile, DataFileBuilder, DataFileFormat, Datum, Literal, Struct,
     };
     use crate::transaction::tests::make_v3_minimal_table_in_catalog;
     use crate::transaction::{ApplyTransactionAction, Transaction};
@@ -892,5 +896,100 @@ mod test_row_lineage {
         assert_eq!(manifest_list.entries().len(), 2);
         let manifest_file = &manifest_list.entries()[1];
         assert_eq!(manifest_file.first_row_id, Some(30));
+    }
+
+    #[tokio::test]
+    async fn test_fast_append_vortex_file_keeps_format_metrics_and_lineage() {
+        let catalog = new_memory_catalog().await;
+        let table = make_v3_minimal_table_in_catalog(&catalog).await;
+        let file = |path: &str, record_count: u64| {
+            DataFileBuilder::default()
+                .content(DataContentType::Data)
+                .file_path(format!("{}/data/{path}", table.metadata().location()))
+                .file_format(DataFileFormat::Vortex)
+                .file_size_in_bytes(321)
+                .record_count(record_count)
+                .partition(Struct::from_iter([Some(Literal::long(0))]))
+                .partition_spec_id(0)
+                .column_sizes(HashMap::from([(1, 40), (2, 41)]))
+                .value_counts(HashMap::from([(1, record_count)]))
+                .null_value_counts(HashMap::from([(1, 0)]))
+                .lower_bounds(HashMap::from([(1, Datum::long(0))]))
+                .upper_bounds(HashMap::from([(1, Datum::long(0))]))
+                .build()
+                .unwrap()
+        };
+
+        let parquet = DataFileBuilder::default()
+            .content(DataContentType::Data)
+            .file_path(format!("{}/data/a.parquet", table.metadata().location()))
+            .file_format(DataFileFormat::Parquet)
+            .file_size_in_bytes(100)
+            .record_count(5)
+            .partition(Struct::from_iter([Some(Literal::long(0))]))
+            .partition_spec_id(0)
+            .build()
+            .unwrap();
+        let tx = Transaction::new(&table);
+        let tx = tx
+            .fast_append()
+            .add_data_files(vec![parquet])
+            .apply(tx)
+            .unwrap();
+        let table = tx.commit(&catalog).await.unwrap();
+
+        let vortex = file("b.vortex", 12);
+        let tx = Transaction::new(&table);
+        let tx = tx
+            .fast_append()
+            .add_data_files(vec![vortex.clone()])
+            .apply(tx)
+            .unwrap();
+        let table = tx.commit(&catalog).await.unwrap();
+
+        let snapshot = table.metadata().current_snapshot().unwrap();
+        assert_eq!(snapshot.first_row_id(), Some(5));
+        assert_eq!(table.metadata().next_row_id(), 17);
+
+        let manifest_list = table.manifest_list_reader(snapshot).load().await.unwrap();
+        let manifest_file = manifest_list
+            .entries()
+            .iter()
+            .find(|manifest| manifest.added_snapshot_id == snapshot.snapshot_id())
+            .unwrap();
+        assert_eq!(manifest_file.first_row_id, Some(5));
+        let manifest = manifest_file.load_manifest(table.file_io()).await.unwrap();
+        let [entry] = manifest.entries() else {
+            panic!("expected one manifest entry");
+        };
+        let written = entry.data_file();
+        assert_eq!(written.file_format(), DataFileFormat::Vortex);
+        assert_eq!(written.split_offsets(), None);
+        assert_eq!(written.first_row_id(), Some(5));
+        assert_eq!(written.record_count(), 12);
+        assert_eq!(written.file_size_in_bytes(), 321);
+        assert_eq!(written.column_sizes(), vortex.column_sizes());
+        assert_eq!(written.value_counts(), vortex.value_counts());
+        assert_eq!(written.null_value_counts(), vortex.null_value_counts());
+        assert_eq!(written.lower_bounds(), vortex.lower_bounds());
+        assert_eq!(written.upper_bounds(), vortex.upper_bounds());
+
+        let tasks: Vec<_> = table
+            .scan()
+            .build()
+            .unwrap()
+            .plan_files()
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        let task = tasks
+            .iter()
+            .find(|task| task.data_file_path.ends_with("b.vortex"))
+            .unwrap();
+        assert_eq!(task.data_file_format, DataFileFormat::Vortex);
+        assert_eq!(task.record_count, Some(12));
+        assert_eq!(task.first_row_id, Some(5));
     }
 }

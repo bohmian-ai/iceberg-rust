@@ -1621,6 +1621,7 @@ pub iceberg::spec::DataFileFormat::Avro
 pub iceberg::spec::DataFileFormat::Orc
 pub iceberg::spec::DataFileFormat::Parquet
 pub iceberg::spec::DataFileFormat::Puffin
+pub iceberg::spec::DataFileFormat::Vortex
 impl core::clone::Clone for iceberg::spec::DataFileFormat
 pub fn iceberg::spec::DataFileFormat::clone(&self) -> iceberg::spec::DataFileFormat
 impl core::cmp::Eq for iceberg::spec::DataFileFormat

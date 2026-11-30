@@ -70,6 +70,7 @@ impl PyDataFile {
             DataFileFormat::Avro => "avro",
             DataFileFormat::Orc => "orc",
             DataFileFormat::Parquet => "parquet",
+            DataFileFormat::Vortex => "vortex",
             DataFileFormat::Puffin => "puffin",
         }
     }

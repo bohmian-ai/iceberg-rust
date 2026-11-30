@@ -430,6 +430,41 @@ mod tests {
         assert_eq!(data_files, actual_data_file);
     }
 
+    #[test]
+    fn test_vortex_data_file_serialize_deserialize() {
+        let schema = schema();
+        let data_file = DataFile {
+            file_path: "s3://testbucket/iceberg_tbl/data/00000-0.vortex".to_string(),
+            file_format: DataFileFormat::Vortex,
+            split_offsets: None,
+            first_row_id: Some(7),
+            ..data_files().remove(0)
+        };
+
+        for format_version in [FormatVersion::V2, FormatVersion::V3] {
+            let mut buffer = Vec::new();
+            write_data_files_to_avro(
+                &mut buffer,
+                [data_file.clone()].into_iter(),
+                &StructType::new(vec![]),
+                format_version,
+            )
+            .unwrap();
+            assert!(buffer.windows(6).any(|window| window == b"VORTEX"));
+
+            let actual = read_data_files_from_avro(
+                &mut Cursor::new(buffer),
+                &schema,
+                0,
+                &StructType::new(vec![]),
+                format_version,
+            )
+            .unwrap();
+
+            assert_eq!(actual, vec![data_file.clone()]);
+        }
+    }
+
     #[tokio::test]
     async fn test_data_file_serialize_deserialize_v1_data_on_v2_reader() {
         let schema = schema();

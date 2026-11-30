@@ -405,6 +405,10 @@ pub enum DataFileFormat {
     Parquet,
     /// Puffin file format: <https://iceberg.apache.org/puffin-spec/>
     Puffin,
+    /// Vortex file format: <https://vortex.dev/>. Manifests carry it as `VORTEX`, the
+    /// spelling of Iceberg's proposed `FileFormat.VORTEX("vortex")`. Iceberg's own Arrow
+    /// reader does not read these files; the engine that planned them does.
+    Vortex,
 }
 
 impl FromStr for DataFileFormat {
@@ -416,6 +420,7 @@ impl FromStr for DataFileFormat {
             "orc" => Ok(Self::Orc),
             "parquet" => Ok(Self::Parquet),
             "puffin" => Ok(Self::Puffin),
+            "vortex" => Ok(Self::Vortex),
             _ => Err(Error::new(
                 ErrorKind::DataInvalid,
                 format!("Unsupported data file format: {s}"),
@@ -431,6 +436,7 @@ impl std::fmt::Display for DataFileFormat {
             DataFileFormat::Orc => write!(f, "orc"),
             DataFileFormat::Parquet => write!(f, "parquet"),
             DataFileFormat::Puffin => write!(f, "puffin"),
+            DataFileFormat::Vortex => write!(f, "vortex"),
         }
     }
 }
@@ -447,6 +453,24 @@ mod test {
     #[test]
     fn test_data_content_type_default_value() {
         assert_eq!(DataContentType::default() as i32, 0);
+    }
+
+    #[test]
+    fn test_vortex_data_file_format_string() {
+        assert_eq!(DataFileFormat::Vortex.to_string(), "vortex");
+        assert_eq!(
+            "vortex".parse::<DataFileFormat>().unwrap(),
+            DataFileFormat::Vortex
+        );
+        assert_eq!(
+            "VORTEX".parse::<DataFileFormat>().unwrap(),
+            DataFileFormat::Vortex
+        );
+        assert_eq!(
+            serde_json::to_string(&DataFileFormat::Vortex).unwrap(),
+            "\"vortex\""
+        );
+        assert!("vortx".parse::<DataFileFormat>().is_err());
     }
 
     #[test]
