@@ -194,6 +194,18 @@ impl RecordBatchPartitionSplitter {
         batch: &RecordBatch,
     ) -> Result<Vec<(PartitionKey, RecordBatch, Vec<usize>)>> {
         let partition_structs = self.compute_partition_structs(batch)?;
+        // Pre-computed partition values travel in a `_partition` column that is routing input,
+        // not table data: emit only the data columns so writers see the table's own schema.
+        let stripped;
+        let batch = match batch.schema().index_of(PROJECTED_PARTITION_VALUE_COLUMN) {
+            Ok(index) if self.calculator.is_none() => {
+                let mut data = batch.clone();
+                data.remove_column(index);
+                stripped = data;
+                &stripped
+            }
+            _ => batch,
+        };
 
         // Group the batch by row value.
         let mut group_ids: HashMap<crate::spec::Struct, Vec<usize>> = HashMap::new();
@@ -457,6 +469,14 @@ mod tests {
         });
 
         assert_eq!(partitioned_batches.len(), 3);
+        for (_, partition_batch, _) in &partitioned_batches {
+            assert_eq!(partition_batch.num_columns(), 2);
+            assert!(
+                partition_batch
+                    .column_by_name(PROJECTED_PARTITION_VALUE_COLUMN)
+                    .is_none()
+            );
+        }
 
         // Helper to extract id and name values from a batch
         let extract_values = |batch: &RecordBatch| -> (Vec<i32>, Vec<String>) {
